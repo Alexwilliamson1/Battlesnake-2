@@ -5,6 +5,8 @@ import time
 import random
 import copy
 
+#The following was tested on a NVIDIA RTX A5000 GPU:
+
 #Hyperparameters:
 gamma = 0.99
 batch_size = 1024
@@ -29,9 +31,7 @@ def main():
     import torch.optim as optim
     import numpy as np
 
-    device = torch.device(
-        "cuda" if torch.cuda.is_available() else "cpu"
-    )
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     print(f"Using device: {device}")
 
@@ -94,19 +94,14 @@ def main():
     last_hour_time = time.monotonic()
     last_hour_steps = training_steps
 
-    next_checkpoint_step = (
-        (training_steps // 500_000) + 1
-    ) * 500_000
+    next_checkpoint_step = ((training_steps // 500_000) + 1) * 500_000
 
-    next_print_step = (
-        (training_steps // 100_000) + 1
-    ) * 100_000
+    next_print_step = ((training_steps // 100_000) + 1) * 100_000
 
     #To set the policy network to training mode and the target network to evaluation mode:
     policy_net.train()
     target_net.eval()
 
-    # Create the main-process opponent network registry.
     opponent_networks = {}
 
     opponent_counter = 0
@@ -118,15 +113,12 @@ def main():
     opponent_pool_ids = []
 
     for network in opponent_pool:
-
         opponent_counter += 1
-
         opponent_id = f"opponent_{opponent_counter}"
 
         opponent_networks[opponent_id] = network
         opponent_pool_ids.append(opponent_id)
 
-    # Create a shared catalogue that all workers can access.
     manager = mp.Manager()
 
     opponent_catalogue = manager.dict({
@@ -134,19 +126,14 @@ def main():
         "opponent_pool_ids": opponent_pool_ids
     })
 
-    # Create the communication queues.
     request_queue = mp.Queue()
     transition_queue = mp.Queue(maxsize=20)
 
-    response_queues = [
-        mp.Queue() for _ in range(26)
-    ]
+    response_queues = [mp.Queue() for _ in range(26)]
 
-    # Start four worker processes.
     workers = []
 
     for worker_id in range(26):
-
         process = mp.Process(
             target=worker_process,
             args=(
@@ -214,7 +201,7 @@ def main():
             device=device
         )
 
-        #Calculating Q-values for each state
+        #Calculating Q-values for each state:
         q_values_all, _ = policy_net(states_tensor)
         q_values = q_values_all.gather(1, actions_tensor.unsqueeze(1)).squeeze(1)
 
@@ -259,16 +246,12 @@ def main():
         buffer.update_priorities(indices, new_priorities)
         return True
 
-    # Main-process training loop.
     pending_transitions = 0
 
     try:
-
         while training_steps < num_steps:
-
             policy_net.eval()
 
-            # Service neural-network inference requests from workers.
             process_inference_requests(
                 request_queue,
                 response_queues,
@@ -279,9 +262,7 @@ def main():
 
             policy_net.train()
 
-            # Receive transitions from the workers.
             try:
-
                 transitions = transition_queue.get(timeout=0.001)
 
                 for transition in transitions:
@@ -294,7 +275,6 @@ def main():
                 pass
 
             while pending_transitions >= batch_size:
-
                 trained = train_step()
                 pending_transitions -= batch_size
 
@@ -310,21 +290,13 @@ def main():
                     * optimizer_steps / beta_anneal_steps
                 )
 
-                # Update target network.
                 if (optimizer_steps * (batch_size / 8)) % target_update == 0:
-
-                    target_net.load_state_dict(
-                        policy_net.state_dict()
-                    )
+                    target_net.load_state_dict(policy_net.state_dict())
 
                     target_net.eval()
 
-                # Capture the previous latest opponent before replacing it.
-                previous_latest_id = (
-                    opponent_catalogue["latest_opponent_id"]
-                )
+                previous_latest_id = (opponent_catalogue["latest_opponent_id"])
 
-                # Update latest opponent.
                 if (optimizer_steps * (batch_size / 8)) % opponent_update == 0:
                     opponent_counter += 1
                     new_opponent_id = f"opponent_{opponent_counter}"
@@ -333,29 +305,20 @@ def main():
                         make_opponent_snapshot(policy_net)
                     )
 
-                    opponent_catalogue["latest_opponent_id"] = (
-                        new_opponent_id
-                    )
+                    opponent_catalogue["latest_opponent_id"] = (new_opponent_id)
 
-                # Add the previous latest opponent to the historical pool.
                 if (optimizer_steps * (batch_size / 8)) % snapshot_interval == 0:
-                    pool_ids = list(
-                        opponent_catalogue["opponent_pool_ids"]
-                    )
+                    pool_ids = list(opponent_catalogue["opponent_pool_ids"])
 
                     if previous_latest_id not in pool_ids:
                         pool_ids.append(previous_latest_id)
 
-                    # Keep only the most recent max_opponents snapshots.
                     pool_ids = pool_ids[-max_opponents:]
 
                     opponent_catalogue["opponent_pool_ids"] = pool_ids
+
                 if optimizer_steps % 10_000 == 0:
-
-                    print(
-                        f"Optimizer steps completed: {optimizer_steps}"
-                    )
-
+                    print(f"Optimizer steps completed: {optimizer_steps}")
                     print(f"Beta = {beta}")
 
             if training_steps >= next_checkpoint_step:
@@ -363,27 +326,22 @@ def main():
                     "policy_state_dict": policy_net.state_dict(),
                     "optimizer_state_dict": optimizer.state_dict(),
                     "target_state_dict": target_net.state_dict(),
-
                     "latest_opponent_state_dict":
                         opponent_networks[
                             opponent_catalogue["latest_opponent_id"]
                         ].state_dict(),
-
                     "opponent_pool": [
                         opponent_networks[opponent_id].state_dict()
                         for opponent_id in opponent_catalogue["opponent_pool_ids"]
                     ],
-
                     "optimizer_steps": optimizer_steps,
                     "training_steps": training_steps,
                     "beta": beta,
-
                 }, "checkpoint.pth")
 
                 next_checkpoint_step += 500_000
 
             if training_steps >= next_print_step:
-
                 print(f"Training steps completed: {training_steps}")
 
                 next_print_step += 100_000
@@ -391,7 +349,6 @@ def main():
             current_time = time.monotonic()
 
             if current_time - last_hour_time >= 3600:
-
                 steps_this_hour = training_steps - last_hour_steps
 
                 print(
@@ -408,15 +365,14 @@ def main():
                 last_hour_time = current_time
 
     finally:
-
-        # Stop the workers.
+        #To terminate the processes:
         for process in workers:
             process.terminate()
 
         for process in workers:
             process.join()
 
-        # Save a final checkpoint.
+        #To save the training data upon program termination:
         torch.save({
             "policy_state_dict": policy_net.state_dict(),
             "optimizer_state_dict": optimizer.state_dict(),
@@ -435,16 +391,13 @@ def main():
         }, "checkpoint.pth")
 
 class InferenceClient:
-
     def __init__(self, worker_id, request_queue, response_queue):
-
         self.worker_id = worker_id
         self.request_queue = request_queue
         self.response_queue = response_queue
         self.request_id = 0
 
     def _request(self, request_type, **kwargs):
-
         request_id = self.request_id
         self.request_id += 1
 
@@ -456,42 +409,27 @@ class InferenceClient:
         })
 
         while True:
-
             response = self.response_queue.get()
 
             if response["request_id"] == request_id:
-
                 if "error" in response:
                     raise RuntimeError(response["error"])
 
                 return response["result"]
 
     def select_actions(self, opponent_id, game_states):
-
-        return self._request(
-            "actions",
-            opponent_id=opponent_id,
-            game_states=game_states
-        )
+        return self._request("actions", opponent_id=opponent_id, game_states=game_states)
 
     def evaluate_values(self, observations, masks):
-
-        return self._request(
-            "values",
-            observations=observations,
-            masks=masks
-        )
+        return self._request("values", observations=observations, masks=masks)
 
 #A class for storing and choosing opponent policies:
 class OpponentManager:
-
-    def __init__(self, opponent_catalogue, historical_probability=0.20):
-
+    def __init__(self, opponent_catalogue, historical_probability=0.10):
         self.opponent_catalogue = opponent_catalogue
         self.historical_probability = historical_probability
 
     def choose_opponent_id(self, rng):
-
         latest_id = self.opponent_catalogue["latest_opponent_id"]
         pool_ids = list(self.opponent_catalogue["opponent_pool_ids"])
 
@@ -535,11 +473,7 @@ def worker_process(
 
     import torch
 
-    inference_client = InferenceClient(
-        worker_id,
-        request_queue,
-        response_queue
-    )
+    inference_client = InferenceClient(worker_id, request_queue, response_queue)
 
     opponent_manager = OpponentManager(opponent_info)
 
@@ -553,17 +487,14 @@ def worker_process(
     states, masks = env.reset()
 
     while True:
-
-        # Compute MCTS actions for the eight environments.
-        actions = env.mcts_actions(num_simulations=5)
-
-        # Simulate the eight games.
+        #To compute the agent's action in each environment:
+        actions = env.mcts_actions(num_simulations=7)
+        #To compute the transition in each environment:
         next_states, masks_next, rewards, dones, _ = env.step(actions)
 
         transitions = []
 
         for i in range(len(states)):
-
             transitions.append((
                 states[i],
                 actions[i],
@@ -574,7 +505,6 @@ def worker_process(
                 dones[i]
             ))
 
-        # Send the transitions to the main process.
         transition_queue.put(transitions)
 
         states = next_states
@@ -594,9 +524,7 @@ def process_inference_requests(
 
     requests = []
 
-    # Collect all currently available requests.
     while True:
-
         try:
             requests.append(request_queue.get_nowait())
 
@@ -606,16 +534,11 @@ def process_inference_requests(
     if not requests:
         return
 
-    # Group opponent-action requests by opponent ID.
     action_groups = {}
-
-    # Collect value requests.
     value_requests = []
 
     for request in requests:
-
         if request["type"] == "actions":
-
             opponent_id = request["opponent_id"]
 
             action_groups.setdefault(
@@ -623,12 +546,9 @@ def process_inference_requests(
             ).append(request)
 
         elif request["type"] == "values":
-
             value_requests.append(request)
 
-    # Process opponent-action requests.
     for opponent_id, group in action_groups.items():
-
         try:
             network = opponent_networks[opponent_id]
 
@@ -655,7 +575,6 @@ def process_inference_requests(
         offset = 0
 
         for request in group:
-
             count = len(request["game_states"])
 
             result = moves[offset:offset + count]
@@ -667,14 +586,12 @@ def process_inference_requests(
 
             offset += count
 
-    # Process policy-network value requests.
     if value_requests:
 
         observations = []
         masks = []
 
         for request in value_requests:
-
             observations.extend(request["observations"])
             masks.extend(request["masks"])
 
@@ -689,20 +606,14 @@ def process_inference_requests(
         )
 
         with torch.inference_mode():
-
             q_values, _ = policy_net(states_tensor)
-
-            q_values = q_values.masked_fill(
-                ~masks_tensor,
-                -torch.inf
-            )
+            q_values = q_values.masked_fill(~masks_tensor, -torch.inf)
 
             values = q_values.max(dim=1).values.tolist()
 
         offset = 0
 
         for request in value_requests:
-
             count = len(request["observations"])
 
             result = values[offset:offset + count]

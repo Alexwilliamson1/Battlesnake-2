@@ -236,7 +236,6 @@ def evaluate_batch(nodes, inference_client):
         else:
             pending_indices.append(i)
 
-    # Only send non-terminal nodes to the central inference process.
     if pending_indices:
 
         observations = [
@@ -264,7 +263,6 @@ def evaluate_batch(nodes, inference_client):
             values[index] = float(value)
 
     return values
-
 
 # To evaluate a single node:
 def evaluate(node, inference_client):

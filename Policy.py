@@ -98,7 +98,7 @@ def _get_observation(state):
 
     return np.ascontiguousarray(grid, dtype=np.float32)
 
-#The following function uses the policy network to calculate three Q-values, then returns the highest Q-value that corresponds to a safe move.  If all moves result in the agent's health being zero, the function returns the move corresponding to the highest Q-value:
+#The following function uses the policy network to calculate three Q-values, then returns the move that corresponds to the index of the highest Q-value and that also safe.  If all moves result in the agent's health being zero, the function returns the move corresponding to the highest Q-value:
 def select_action(game_state, network, device):
     current_dir = get_current_direction(game_state)
 
@@ -125,8 +125,8 @@ def select_action(game_state, network, device):
 
     return candidate_moves[action_order[0].item()]
 
+#The following function uses the policy network to calculate three Q-values for each of the given game states, then returns the moves that correspond to the highest Q-values and that are also safe.  If zero safe moves exist in a state, the move corresponding to the highest Q-value is returned. 
 def select_actions_batch(game_states, network, device):
-    """Select one move for each game state using a batched network pass."""
 
     if len(game_states) == 0:
         return []
@@ -152,7 +152,7 @@ def select_actions_batch(game_states, network, device):
 
     states_t = torch.from_numpy(observations).float().to(device)
 
-    was_training = network.training
+    was_training = network.training 
     network.eval()
 
     try:

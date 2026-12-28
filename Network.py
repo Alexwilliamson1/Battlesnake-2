@@ -2,123 +2,51 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-# A convolutional dueling Q-network for an 11 x 11 Battlesnake board.
-# The network takes 10 observation channels as input and produces
-# three Q-values corresponding to left, straight, and right.
+#The following is a class for creating a convolutional network.  The class takes the number of channels in the state observation and the board size as input and returns three Q-values and a state value:
 class ConvolutionalNeuralNetwork(nn.Module):
-
-    def __init__(
-        self,
-        input_channels=10,
-        board_size=11
-    ):
+    def __init__(self, input_channels=10, board_size=11):
         super().__init__()
-
         self.board_size = board_size
-
-        # Feature extraction layers.
-        # Padding keeps the spatial dimensions at 11 x 11.
+        #Using 6 convolutional layers to extract features from the input observations:
         self.features = nn.Sequential(
-
-            # 10 x 11 x 11 -> 128 x 11 x 11
-            nn.Conv2d(
-                input_channels,
-                128,
-                kernel_size=3,
-                padding=1,
-                bias=False
-            ),
+            nn.Conv2d(input_channels, 128, kernel_size=3, padding=1, bias=False),
             nn.GroupNorm(16, 128),
             nn.ReLU(inplace=True),
 
-            # 128 x 11 x 11 -> 128 x 11 x 11
-            nn.Conv2d(
-                128,
-                128,
-                kernel_size=3,
-                padding=1,
-                bias=False
-            ),
+            nn.Conv2d(128, 128, kernel_size=3, padding=1, bias=False),
             nn.GroupNorm(16, 128),
             nn.ReLU(inplace=True),
 
-            # 128 x 11 x 11 -> 128 x 11 x 11
-            nn.Conv2d(
-                128,
-                128,
-                kernel_size=3,
-                padding=1,
-                bias=False
-            ),
+            nn.Conv2d(128, 128, kernel_size=3, padding=1, bias=False),
             nn.GroupNorm(16, 128),
             nn.ReLU(inplace=True),
 
-            # 128 x 11 x 11 -> 256 x 11 x 11
-            nn.Conv2d(
-                128,
-                256,
-                kernel_size=3,
-                padding=1,
-                bias=False
-            ),
+            nn.Conv2d(128, 256, kernel_size=3, padding=1, bias=False),
             nn.GroupNorm(32, 256),
             nn.ReLU(inplace=True),
 
-            # 256 x 11 x 11 -> 256 x 11 x 11
-            nn.Conv2d(
-                256,
-                256,
-                kernel_size=3,
-                padding=1,
-                bias=False
-            ),
+            nn.Conv2d(256, 256, kernel_size=3, padding=1, bias=False),
             nn.GroupNorm(32, 256),
             nn.ReLU(inplace=True),
 
-            # 256 x 11 x 11 -> 256 x 11 x 11
-            nn.Conv2d(
-                256,
-                256,
-                kernel_size=3,
-                padding=1,
-                bias=False
-            ),
+            nn.Conv2d(256, 256, kernel_size=3, padding=1, bias=False),
             nn.GroupNorm(32, 256),
             nn.ReLU(inplace=True)
         )
-
-        # Shared fully connected representation.
+        #A fully connected layer:
         self.shared = nn.Sequential(
-            nn.Flatten(),
-
-            nn.Linear(
-                256 * board_size * board_size,
-                512
-            ),
-
+            nn.Flatten(), nn.Linear(256 * board_size * board_size, 512), 
             nn.ReLU(inplace=True)
         )
-
-        # Advantage head:
-        # produces one advantage value for each action:
-        # left, straight, and right.
-        self.advantage_head = nn.Linear(
-            512,
-            3
-        )
-
-        # Value head:
-        # estimates the value of the current state.
-        self.value_head = nn.Linear(
-            512,
-            1
-        )
+        #To compute an advantage value for each of the three actions:
+        self.advantage_head = nn.Linear(512, 3)
+        #To compute the estimated value of the current state:
+        self.value_head = nn.Linear(512, 1)
 
         self._initialize_weights()
 
     def _initialize_weights(self):
 
-        # He/Kaiming initialization is appropriate for ReLU networks.
         for module in self.modules():
 
             if isinstance(module, nn.Conv2d):
@@ -136,59 +64,20 @@ class ConvolutionalNeuralNetwork(nn.Module):
 
                 if module.bias is not None:
                     nn.init.zeros_(module.bias)
+        #Initializing the output layers of the network with small weights and biases to reduce the value of the initial outputs:
+        nn.init.uniform_(self.advantage_head.weight, -3e-3, 3e-3)
+        nn.init.uniform_(self.advantage_head.bias, -3e-3, 3e-3)
 
-        # Keep the final Q-related outputs initially small.
-        nn.init.uniform_(
-            self.advantage_head.weight,
-            -3e-3,
-            3e-3
-        )
-        nn.init.uniform_(
-            self.advantage_head.bias,
-            -3e-3,
-            3e-3
-        )
-
-        nn.init.uniform_(
-            self.value_head.weight,
-            -3e-3,
-            3e-3
-        )
-        nn.init.uniform_(
-            self.value_head.bias,
-            -3e-3,
-            3e-3
-        )
+        nn.init.uniform_(self.value_head.weight, -3e-3, 3e-3)
+        nn.init.uniform_(self.value_head.bias, -3e-3, 3e-3)
 
     def forward(self, x):
-
-        # Extract spatial features from the board.
         x = self.features(x)
-
-        # Convert the convolutional feature maps into a shared
-        # representation for the value and advantage heads.
         x = self.shared(x)
-
-        # Compute the three action advantages.
+        #To compute the state value and three advantage values:
         a = self.advantage_head(x)
-
-        # Compute the state value.
         v = self.value_head(x)
-
-        # Dueling-network aggregation:
-        #
-        # Q(s, a) = V(s) +
-        #           A(s, a) -
-        #           mean(A(s, ·))
-        q = v + (
-            a - a.mean(
-                dim=1,
-                keepdim=True
-            )
-        )
-
-        # q contains three values:
-        # q[:, 0] = left
-        # q[:, 1] = straight
-        # q[:, 2] = right
+        #Substituting the state and advantage values into the dueling network formula Q(s, a) = V(s) + A(s, a) - mean(A(s, ·)):
+        q = v + (a - a.mean(dim=1, keepdim=True))
+        #Returning 3 Q-values and the estimated state value:
         return q, v

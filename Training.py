@@ -92,7 +92,6 @@ def main():
     policy_net.train()
     target_net.eval()
 
-    # Create the main-process opponent network registry.
     opponent_networks = {}
 
     opponent_counter = 0
@@ -112,7 +111,6 @@ def main():
         opponent_networks[opponent_id] = network
         opponent_pool_ids.append(opponent_id)
 
-    # Create a shared catalogue that all workers can access.
     manager = mp.Manager()
 
     opponent_catalogue = manager.dict({
@@ -120,18 +118,16 @@ def main():
         "opponent_pool_ids": opponent_pool_ids
     })
 
-    # Create the communication queues.
     request_queue = mp.Queue()
     transition_queue = mp.Queue()
 
     response_queues = [
-        mp.Queue() for _ in range(3)
+        mp.Queue() for _ in range(1)
     ]
 
-    # Start four worker processes.
     workers = []
 
-    for worker_id in range(3):
+    for worker_id in range(1):
 
         process = mp.Process(
             target=worker_process,
@@ -200,7 +196,7 @@ def main():
             device=device
         )
 
-        #Calculating Q-values for each state
+        #Calculating Q-values for each state:
         q_values_all, _ = policy_net(states_tensor)
         q_values = q_values_all.gather(1, actions_tensor.unsqueeze(1)).squeeze(1)
 
@@ -245,16 +241,13 @@ def main():
         buffer.update_priorities(indices, new_priorities)
         return True
 
-    # Main-process training loop.
     pending_transitions = 0
 
     try:
-
         while training_steps < num_steps:
 
             policy_net.eval()
 
-            # Service neural-network inference requests from workers.
             process_inference_requests(
                 request_queue,
                 response_queues,
@@ -265,7 +258,6 @@ def main():
 
             policy_net.train()
 
-            # Receive transitions from the workers.
             try:
 
                 transitions = transition_queue.get(timeout=0.001)
@@ -296,7 +288,6 @@ def main():
                     * optimizer_steps / beta_anneal_steps
                 )
 
-                # Update target network.
                 if (optimizer_steps * (batch_size / 8)) % target_update == 0:
 
                     target_net.load_state_dict(
@@ -305,12 +296,10 @@ def main():
 
                     target_net.eval()
 
-                # Capture the previous latest opponent before replacing it.
                 previous_latest_id = (
                     opponent_catalogue["latest_opponent_id"]
                 )
 
-                # Update latest opponent.
                 if (optimizer_steps * (batch_size / 8)) % opponent_update == 0:
                     opponent_counter += 1
                     new_opponent_id = f"opponent_{opponent_counter}"
@@ -323,7 +312,6 @@ def main():
                         new_opponent_id
                     )
 
-                # Add the previous latest opponent to the historical pool.
                 if (optimizer_steps * (batch_size / 8)) % snapshot_interval == 0:
                     pool_ids = list(
                         opponent_catalogue["opponent_pool_ids"]
@@ -332,15 +320,13 @@ def main():
                     if previous_latest_id not in pool_ids:
                         pool_ids.append(previous_latest_id)
 
-                    # Keep only the most recent max_opponents snapshots.
                     pool_ids = pool_ids[-max_opponents:]
 
                     opponent_catalogue["opponent_pool_ids"] = pool_ids
+
                 if optimizer_steps % 10_000 == 0:
 
-                    print(
-                        f"Optimizer steps completed: {optimizer_steps}"
-                    )
+                    print(f"Optimizer steps completed: {optimizer_steps}")
 
                     print(f"Beta = {beta}")
 
@@ -395,14 +381,14 @@ def main():
 
     finally:
 
-        # Stop the workers.
+        #To terminate the processes:
         for process in workers:
             process.terminate()
 
         for process in workers:
             process.join()
 
-        # Save a final checkpoint.
+        #To save the training data upon program termination:
         torch.save({
             "policy_state_dict": policy_net.state_dict(),
             "optimizer_state_dict": optimizer.state_dict(),
@@ -538,10 +524,10 @@ def worker_process(
 
     while True:
 
-        # Compute MCTS actions for the eight environments.
+        #To compute the agent's action in each environment:
         actions = env.mcts_actions(num_simulations=5)
 
-        # Simulate the eight games.
+        #To compute the transition in each environment:
         next_states, masks_next, rewards, dones, _ = env.step(actions)
 
         transitions = []
@@ -558,7 +544,6 @@ def worker_process(
                 dones[i]
             ))
 
-        # Send the transitions to the main process.
         transition_queue.put(transitions)
 
         states = next_states
@@ -574,9 +559,7 @@ def process_inference_requests(
 
     requests = []
 
-    # Collect all currently available requests.
     while True:
-
         try:
             requests.append(request_queue.get_nowait())
 
@@ -586,10 +569,8 @@ def process_inference_requests(
     if not requests:
         return
 
-    # Group opponent-action requests by opponent ID.
     action_groups = {}
 
-    # Collect value requests.
     value_requests = []
 
     for request in requests:
@@ -606,7 +587,6 @@ def process_inference_requests(
 
             value_requests.append(request)
 
-    # Process opponent-action requests.
     for opponent_id, group in action_groups.items():
 
         try:
@@ -622,6 +602,7 @@ def process_inference_requests(
                 network,
                 device
             )
+
         except Exception as e:
             for request in group:
                 response_queues[request["worker_id"]].put({
@@ -644,7 +625,6 @@ def process_inference_requests(
 
             offset += count
 
-    # Process policy-network value requests.
     if value_requests:
 
         observations = []

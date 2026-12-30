@@ -15,7 +15,7 @@ target_update = round(1000 / (batch_size / 8))
 opponent_update = round(5000 / (batch_size / 8))
 snapshot_interval = 1_000_000
 beta_start = 0.4
-beta_anneal_steps = 42_000_000
+beta_anneal_steps = 700_000_000
 max_opponents = 8
 num_processes = 42
 
@@ -267,8 +267,12 @@ def main():
 
             policy_net.train()
 
-            try:
-                transitions = transition_queue.get(timeout=0.001)
+            for _ in range(20):
+                try:
+                    transitions = transition_queue.get_nowait()
+
+                except queue.Empty:
+                    break
 
                 for transition in transitions:
                     buffer.push(*transition)
@@ -276,24 +280,16 @@ def main():
                 training_steps += len(transitions)
                 pending_transitions += len(transitions)
 
-            except queue.Empty:
-                pass
-
             while pending_transitions >= batch_size:
                 trained = train_step()
-                pending_transitions -= batch_size
 
                 if not trained:
                     break
 
+                pending_transitions -= batch_size
                 optimizer_steps += 1
 
-                beta = min(
-                    1.0,
-                    beta_start
-                    + (1.0 - beta_start)
-                    * optimizer_steps / beta_anneal_steps
-                )
+                beta = min(1.0, beta_start + (1.0 - beta_start) * training_steps / beta_anneal_steps)
 
                 if optimizer_steps % target_update == 0:
                     target_net.load_state_dict(policy_net.state_dict())
@@ -312,7 +308,7 @@ def main():
 
                     opponent_catalogue["latest_opponent_id"] = (new_opponent_id)
 
-                if optimizer_steps >= next_snapshot_step:
+                if training_steps >= next_snapshot_step:
                     pool_ids = list(opponent_catalogue["opponent_pool_ids"])
 
                     if previous_latest_id not in pool_ids:
@@ -324,7 +320,7 @@ def main():
 
                     next_snapshot_step += snapshot_interval
 
-                if optimizer_steps % 10_000 == 0:
+                if optimizer_steps % 5_000 == 0:
                     print(f"Optimizer steps completed: {optimizer_steps}")
                     print(f"Beta = {beta}")
 

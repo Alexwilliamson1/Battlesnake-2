@@ -5,18 +5,19 @@ import time
 import random
 import copy
 
-#The following was tested on a NVIDIA RTX A5000 GPU:
+#The following was tested on a NVIDIA RTX A4500 GPU:
 
 #Hyperparameters:
 gamma = 0.99
 batch_size = 1024
 num_steps = 700_000_000
-target_update = 1000
-opponent_update = 5000
-snapshot_interval = 750_000
+target_update = round(1000 / (batch_size / 8))
+opponent_update = round(5000 / (batch_size / 8))
+snapshot_interval = 1_000_000
 beta_start = 0.4
 beta_anneal_steps = 42_000_000
-max_opponents = 10
+max_opponents = 8
+num_processes = 42
 
 device = "cpu"
 
@@ -49,50 +50,54 @@ def main():
     optimizer = optim.Adam(policy_net.parameters(), lr=1e-4)
     buffer = PrioritizedReplayBuffer()
     
-    #To assign the state dictionaries and other data saved in checkpoint.pth to ResidualNetwork objects and other variables:
-    try: 
+    #To assign the state dictionaries and other data saved in checkpoint.pth to ConvolutionalNeuralNetwork objects and other variables:
+    try:
         checkpoint = torch.load("checkpoint.pth", map_location=device)
-        policy_net.load_state_dict(checkpoint['policy_state_dict'])
-        optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
-        if 'target_state_dict' in checkpoint:
-            target_net.load_state_dict(checkpoint['target_state_dict'])
-        else:
-            target_net.load_state_dict(policy_net.state_dict())
-        if 'latest_opponent_state_dict' in checkpoint:
-            latest_opponent = network_from_state_dict(checkpoint['latest_opponent_state_dict'])
-        elif 'opponent_state_dict' in checkpoint:
-            latest_opponent = network_from_state_dict(checkpoint['opponent_state_dict'])
-        else:
-            latest_opponent = make_opponent_snapshot(policy_net)
-        saved_pool = checkpoint.get('opponent_pool', [])
-        opponent_pool = [network_from_state_dict(state) for state in saved_pool]
-        
-        optimizer_steps = checkpoint.get('optimizer_steps', 0)
-        training_steps = checkpoint.get('training_steps', 0)
-        beta = checkpoint.get('beta', 0.4)
 
-        del checkpoint
-        del saved_pool
-
-        import gc
-        gc.collect()
-
-        print("checkpoint.pth has succesfully loaded.")
-
-    #If checkpoint.pth fails to load, initialize the target and opponent networks from the policy network and reset the other saved variables:
-    except Exception as e:
-        print("checkpoint.pth failed to load.")
-        print(e)
+    except FileNotFoundError:
+        print("There is no checkpoint.pth file in the working directory.  Training will begin at step zero.")
 
         target_net.load_state_dict(policy_net.state_dict())
-        latest_opponent = make_opponent_snapshot(policy_net) 
+        latest_opponent = make_opponent_snapshot(policy_net)
         opponent_pool = []
-        optimizer_steps = 0
-        training_steps = 0
-        beta = 0.4
+
+    else:
+        try:
+            policy_net.load_state_dict(checkpoint['policy_state_dict'])
+            optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
+            if 'target_state_dict' in checkpoint:
+                target_net.load_state_dict(checkpoint['target_state_dict'])
+            else:
+                target_net.load_state_dict(policy_net.state_dict())
+            if 'latest_opponent_state_dict' in checkpoint:
+                latest_opponent = network_from_state_dict(checkpoint['latest_opponent_state_dict'])
+            elif 'opponent_state_dict' in checkpoint:
+                latest_opponent = network_from_state_dict(checkpoint['opponent_state_dict'])
+            else:
+                latest_opponent = make_opponent_snapshot(policy_net)
+            saved_pool = checkpoint.get('opponent_pool', [])
+            opponent_pool = [network_from_state_dict(state) for state in saved_pool]
+            
+            optimizer_steps = checkpoint.get('optimizer_steps', 0)
+            training_steps = checkpoint.get('training_steps', 0)
+            beta = checkpoint.get('beta', 0.4)
+
+            del checkpoint
+            del saved_pool
+
+            import gc
+            gc.collect()
+
+            print("checkpoint.pth has succesfully loaded.")
+
+        except Exception:
+            raise RuntimeError(
+                "There was a problem using the existing checkpoint.pth.  The program is stopping.")
 
     last_hour_time = time.monotonic()
     last_hour_steps = training_steps
+
+    next_snapshot_step = ((training_steps // snapshot_interval) + 1) * snapshot_interval
 
     next_checkpoint_step = ((training_steps // 500_000) + 1) * 500_000
 
@@ -129,11 +134,11 @@ def main():
     request_queue = mp.Queue()
     transition_queue = mp.Queue(maxsize=20)
 
-    response_queues = [mp.Queue() for _ in range(26)]
+    response_queues = [mp.Queue() for _ in range(num_processes)]
 
     workers = []
 
-    for worker_id in range(26):
+    for worker_id in range(num_processes):
         process = mp.Process(
             target=worker_process,
             args=(
@@ -290,14 +295,14 @@ def main():
                     * optimizer_steps / beta_anneal_steps
                 )
 
-                if (optimizer_steps * (batch_size / 8)) % target_update == 0:
+                if optimizer_steps % target_update == 0:
                     target_net.load_state_dict(policy_net.state_dict())
 
                     target_net.eval()
 
                 previous_latest_id = (opponent_catalogue["latest_opponent_id"])
 
-                if (optimizer_steps * (batch_size / 8)) % opponent_update == 0:
+                if optimizer_steps % opponent_update == 0:
                     opponent_counter += 1
                     new_opponent_id = f"opponent_{opponent_counter}"
 
@@ -307,7 +312,7 @@ def main():
 
                     opponent_catalogue["latest_opponent_id"] = (new_opponent_id)
 
-                if (optimizer_steps * (batch_size / 8)) % snapshot_interval == 0:
+                if optimizer_steps >= next_snapshot_step:
                     pool_ids = list(opponent_catalogue["opponent_pool_ids"])
 
                     if previous_latest_id not in pool_ids:
@@ -316,6 +321,8 @@ def main():
                     pool_ids = pool_ids[-max_opponents:]
 
                     opponent_catalogue["opponent_pool_ids"] = pool_ids
+
+                    next_snapshot_step += snapshot_interval
 
                 if optimizer_steps % 10_000 == 0:
                     print(f"Optimizer steps completed: {optimizer_steps}")

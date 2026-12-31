@@ -17,7 +17,7 @@ snapshot_interval = 1_000_000
 beta_start = 0.4
 beta_anneal_steps = 700_000_000
 max_opponents = 8
-num_processes = 1
+num_processes = 42
 
 device = "cpu"
 
@@ -267,7 +267,6 @@ def main():
                 beta = min(1.0, beta_start + (1.0 - beta_start) * training_steps / beta_anneal_steps)
 
                 if optimizer_steps % target_update == 0:
-                    print("The target network has been updated.")
                     target_net.load_state_dict(policy_net.state_dict())
 
                     target_net.eval()
@@ -275,8 +274,6 @@ def main():
                 previous_latest_id = (opponent_catalogue["latest_opponent_id"])
 
                 if optimizer_steps % opponent_update == 0:
-                    print("The opponent network has been updated.")
-
                     opponent_counter += 1
                     new_opponent_id = f"opponent_{opponent_counter}"
 
@@ -287,8 +284,6 @@ def main():
                     opponent_catalogue["latest_opponent_id"] = (new_opponent_id)
 
                 if training_steps >= next_snapshot_step:
-                    print("A snapshot has been added to the opponent pool.")
-
                     pool_ids = list(opponent_catalogue["opponent_pool_ids"])
 
                     if previous_latest_id not in pool_ids:

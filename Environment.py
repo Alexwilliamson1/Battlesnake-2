@@ -224,14 +224,14 @@ class VectorizedEnv:
 
 #The following is a class for creating environment objects.  It includes functions for creating state observations, computing the agent's actions and simulating turns, canonicalizing and flipping the board, initializing games, and calculating rewards.
 class Environment:
-    def __init__(self, opponent_manager, width=11, height=11, num_opponents=3, seed=None):
+    def __init__(self, opponent_manager, device, width=11, height=11, num_opponents=3, seed=None):
         self.width = width
         self.height = height
         self.num_opponents = num_opponents
 
         self.opponent_manager = opponent_manager
         self.opponent_id = None
-        self.device = torch.device("cpu")
+        self.device = device
         self.rng = random.Random(seed)
         self.mcts_rng = random.Random(None if seed is None else seed + 1)
 

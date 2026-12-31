@@ -17,7 +17,7 @@ snapshot_interval = 1_000_000
 beta_start = 0.4
 beta_anneal_steps = 700_000_000
 max_opponents = 8
-num_processes = 42
+num_processes = 1
 
 device = "cpu"
 
@@ -165,46 +165,21 @@ def main():
         states, actions, rewards, next_states, masks, masks_next, dones = zip(*batch)
 
         #Creating tensors from the experience data:
-        states_tensor = torch.as_tensor(
-            np.asarray(states, dtype=np.float32),
-            device=device
-        )
+        states_tensor = torch.as_tensor(np.asarray(states, dtype=np.float32), device=device)
 
-        actions_tensor = torch.as_tensor(
-            np.asarray(actions, dtype=np.int64),
-            device=device
-        )
+        actions_tensor = torch.as_tensor(np.asarray(actions, dtype=np.int64), device=device)
 
-        rewards_tensor = torch.as_tensor(
-            np.asarray(rewards, dtype=np.float32),
-            device=device
-        )
+        rewards_tensor = torch.as_tensor(np.asarray(rewards, dtype=np.float32), device=device)
 
-        next_states_tensor = torch.as_tensor(
-            np.asarray(next_states, dtype=np.float32),
-            device=device
-        )
+        next_states_tensor = torch.as_tensor(np.asarray(next_states, dtype=np.float32), device=device)
 
-        masks_tensor = torch.as_tensor(
-            np.asarray(masks, dtype=np.float32),
-            device=device
-        )
+        masks_tensor = torch.as_tensor(np.asarray(masks, dtype=np.float32), device=device)
 
-        masks_next_tensor = torch.as_tensor(
-            np.asarray(masks_next, dtype=np.float32),
-            device=device
-        )
+        masks_next_tensor = torch.as_tensor(np.asarray(masks_next, dtype=np.float32), device=device)
 
-        dones_tensor = torch.as_tensor(
-            np.asarray(dones, dtype=np.float32),
-            device=device
-        )
+        dones_tensor = torch.as_tensor(np.asarray(dones, dtype=np.float32), device=device)
 
-        weights_tensor = torch.as_tensor(
-            weights,
-            dtype=torch.float32,
-            device=device
-        )
+        weights_tensor = torch.as_tensor(weights, dtype=torch.float32, device=device)
 
         #Calculating Q-values for each state:
         q_values_all, _ = policy_net(states_tensor)
@@ -292,6 +267,7 @@ def main():
                 beta = min(1.0, beta_start + (1.0 - beta_start) * training_steps / beta_anneal_steps)
 
                 if optimizer_steps % target_update == 0:
+                    print("The target network has been updated.")
                     target_net.load_state_dict(policy_net.state_dict())
 
                     target_net.eval()
@@ -299,6 +275,8 @@ def main():
                 previous_latest_id = (opponent_catalogue["latest_opponent_id"])
 
                 if optimizer_steps % opponent_update == 0:
+                    print("The opponent network has been updated.")
+
                     opponent_counter += 1
                     new_opponent_id = f"opponent_{opponent_counter}"
 
@@ -309,6 +287,8 @@ def main():
                     opponent_catalogue["latest_opponent_id"] = (new_opponent_id)
 
                 if training_steps >= next_snapshot_step:
+                    print("A snapshot has been added to the opponent pool.")
+
                     pool_ids = list(opponent_catalogue["opponent_pool_ids"])
 
                     if previous_latest_id not in pool_ids:

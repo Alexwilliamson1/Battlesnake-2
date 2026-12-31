@@ -10,13 +10,7 @@ FLIP = np.array([2, 1, 0])
 
 #The following is a class for creating and calling functions on a vector of environment objects.  A VectorizedEnv object is initialized with a number of environments, an OpponentManager object, and a device, such as "cpu."
 class VectorizedEnv:
-    def __init__(
-        self,
-        num_envs,
-        opponent_manager,
-        inference_client,
-        worker_id
-    ):
+    def __init__(self, num_envs, opponent_manager, inference_client, worker_id):
         self.envs = [
             Environment(
                 opponent_manager=opponent_manager,
@@ -32,7 +26,7 @@ class VectorizedEnv:
         self.games_complete = 0
         self.reward = 0
 
-    #To reset each environment by 
+    #To return the observations and masks for the first state of a game in each environment:
     def reset(self):
         results = [env.reset() for env in self.envs]
         obs, masks = zip(*results)
@@ -45,9 +39,7 @@ class VectorizedEnv:
                 f"Expected {self.num_envs} actions, got {len(actions)}"
             )
 
-        # Phase 1: Prepare each environment's controlled-snake move.
         all_moves = []
-        # Group opponent requests by opponent ID.
         states_by_opponent = {}
 
         for env_index, (env, action) in enumerate(zip(self.envs, actions)):
@@ -55,7 +47,6 @@ class VectorizedEnv:
             all_moves.append(moves)
 
             for snake_index, move_state in opponent_states:
-
                 opponent_id = env.opponent_id
 
                 if opponent_id not in states_by_opponent:
@@ -65,9 +56,7 @@ class VectorizedEnv:
                     (move_state, env_index, snake_index)
                 )
 
-        # Request opponent actions from the main process.
         for opponent_id, entries in states_by_opponent.items():
-
             game_states = [entry[0] for entry in entries]
 
             opponent_actions = self.inference_client.select_actions(
@@ -83,7 +72,6 @@ class VectorizedEnv:
                 else:
                     all_moves[env_index][snake_index] = move
 
-        # Phase 3: Resolve all turns.
         results = [
             env.finish_step(moves)
             for env, moves in zip(self.envs, all_moves)
@@ -94,7 +82,6 @@ class VectorizedEnv:
         obs = list(obs)
         masks = list(masks)
 
-        # Preserve your original completed-game tracking and reset logic.
         for i, done in enumerate(dones):
             if done:
                 new_obs, new_mask = self.envs[i].reset()
@@ -105,10 +92,7 @@ class VectorizedEnv:
                 self.reward += rewards[i]
 
                 if self.games_complete % 1000 == 0:
-                    print(
-                        "Average reward (1000 games): ",
-                        self.reward / 1000
-                    )
+                    print("Average reward (1000 games): ", self.reward / 1000)
                     self.reward = 0
 
         return (
@@ -119,12 +103,10 @@ class VectorizedEnv:
             infos
         )
 
-    def mcts_actions(self, num_simulations=5):
-
+    def mcts_actions(self, num_simulations=7):
         roots = []
 
         for env in self.envs:
-
             observation = env._apply_flip(env._get_observation())
 
             mask = MCTS.get_action_mask(env.state)
@@ -142,127 +124,87 @@ class VectorizedEnv:
 
             roots.append(root)
 
-        try:
+        for _ in range(num_simulations):
+            selected_nodes = []
+            expansion_records = []
 
-            for _ in range(num_simulations):
+            for env, root in zip(self.envs, roots):
+                rng = env.mcts_rng
+                node = MCTS.select(root)
 
-                selected_nodes = []
-                expansion_records = []
+                if node.done:
+                    pass
 
-                # 1. Select nodes and prepare expansions.
-                for env, root in zip(self.envs, roots):
+                elif (node.visit_count == 0 and node.parent is not None):
+                    pass
 
-                    rng = env.mcts_rng
-                    node = MCTS.select(root)
+                elif len(node.children) == 0:
+                    records = MCTS.prepare_expansion(node)
 
-                    if node.done:
-                        pass
+                    for record in records:
+                        record["opponent_id"] = env.opponent_id
 
-                    elif (
-                        node.visit_count == 0
-                        and node.parent is not None
-                    ):
-                        pass
+                    expansion_records.extend(records)
 
-                    elif len(node.children) == 0:
+                selected_nodes.append(node)
 
-                        records = MCTS.prepare_expansion(node)
+            opponent_requests = []
 
-                        for record in records:
-                            record["opponent_id"] = env.opponent_id
+            for record in expansion_records:
+                for snake_index, move_state in record["opponent_states"]:
+                    opponent_requests.append((record, snake_index, move_state))
 
-                        expansion_records.extend(records)
+            opponent_groups = {}
 
-                    selected_nodes.append(node)
+            for record, snake_index, move_state in opponent_requests:
+                opponent_id = record["opponent_id"]
 
-                # 2. Collect all opponent observations.
-                opponent_requests = []
+                if opponent_id not in opponent_groups:
+                    opponent_groups[opponent_id] = []
 
-                for record in expansion_records:
-
-                    for snake_index, move_state in record["opponent_states"]:
-
-                        opponent_requests.append(
-                            (record, snake_index, move_state)
-                        )
-
-                # 3. Group requests by opponent ID.
-                opponent_groups = {}
-
-                for record, snake_index, move_state in opponent_requests:
-
-                    opponent_id = record["opponent_id"]
-
-                    if opponent_id not in opponent_groups:
-                        opponent_groups[opponent_id] = []
-
-                    opponent_groups[opponent_id].append(
-                        (record, snake_index, move_state)
-                    )
-
-                # 4. Request opponent actions from the main process.
-                for opponent_id, requests in opponent_groups.items():
-
-                    game_states = [
-                        request[2] for request in requests
-                    ]
-
-                    moves = self.inference_client.select_actions(
-                        opponent_id,
-                        game_states
-                    )
-
-                    for (record, snake_index, _), move in zip(requests, moves):
-                        if move is None:
-                            record["state"]["board"]["snakes"][snake_index]["health"] = 0
-                        else:
-                            record["moves"][snake_index] = move
-
-                # 5. Finish all prepared expansions.
-                for record in expansion_records:
-                    MCTS.finish_expansion(record)
-
-                # 6. Select a child from each expanded node.
-                for i, node in enumerate(selected_nodes):
-
-                    if not node.done and len(node.children) > 0:
-
-                        selected_nodes[i] = self.envs[i].mcts_rng.choice(
-                            list(node.children.values())
-                        )
-
-                values = MCTS.evaluate_batch(
-                    selected_nodes,
-                    self.inference_client
+                opponent_groups[opponent_id].append(
+                    (record, snake_index, move_state)
                 )
 
-                # 8. Backpropagate.
-                for node, value in zip(selected_nodes, values):
-                    MCTS.backpropagate(node, value)
+            for opponent_id, requests in opponent_groups.items():
+                game_states = [request[2] for request in requests]
 
-        finally:
-            pass
+                moves = self.inference_client.select_actions(opponent_id, game_states)
 
-        # Select the final action from each root.
+                for (record, snake_index, _), move in zip(requests, moves):
+                    if move is None:
+                        record["state"]["board"]["snakes"][snake_index]["health"] = 0
+                    else:
+                        record["moves"][snake_index] = move
+
+            for record in expansion_records:
+                MCTS.finish_expansion(record)
+
+            for i, node in enumerate(selected_nodes):
+                if not node.done and len(node.children) > 0:
+                    selected_nodes[i] = self.envs[i].mcts_rng.choice(
+                        list(node.children.values())
+                    )
+
+            values = MCTS.evaluate_batch(selected_nodes, self.inference_client)
+
+            for node, value in zip(selected_nodes, values):
+                MCTS.backpropagate(node, value)
+
         actions = []
 
         for env, root in zip(self.envs, roots):
-
             rng = env.mcts_rng
 
             if len(root.children) == 0:
-
                 valid_actions = np.flatnonzero(root.mask)
 
                 if len(valid_actions) == 0:
                     best_action = 1
                 else:
-                    best_action = int(
-                        rng.choice(valid_actions.tolist())
-                    )
+                    best_action = int(rng.choice(valid_actions.tolist()))
 
             else:
-
                 best_action = int(max(
                     root.children.items(),
                     key=lambda pair: pair[1].visit_count
@@ -282,7 +224,7 @@ class VectorizedEnv:
 
 #The following is a class for creating environment objects.  It includes functions for creating state observations, computing the agent's actions and simulating turns, canonicalizing and flipping the board, initializing games, and calculating rewards.
 class Environment:
-    def __init__(self, opponent_manager, device, width=11, height=11, num_opponents=3, seed=None):
+    def __init__(self, opponent_manager, width=11, height=11, num_opponents=3, seed=None):
         self.width = width
         self.height = height
         self.num_opponents = num_opponents
@@ -318,14 +260,10 @@ class Environment:
         return obs, mask
 
     def prepare_step(self, action_index):
-        """Prepare the agent move and collect opponent states."""
-
         action_index = int(action_index)
 
         if action_index not in (0, 1, 2):
-            raise ValueError(
-                f"Invalid action index: {action_index}"
-            )
+            raise ValueError(f"The action index is {action_index}, but must be 0, 1, or 2.")
 
         if self.flip:
             action_index = int(FLIP[action_index])
@@ -339,9 +277,7 @@ class Environment:
             "right": ["up", "right", "down"]
         }
 
-        moves = {
-            self.agent_index: mapping[current_dir][action_index]
-        }
+        moves = {self.agent_index: mapping[current_dir][action_index]}
 
         opponent_states = []
 
@@ -349,26 +285,20 @@ class Environment:
             if i == self.agent_index or snake["health"] <= 0:
                 continue
 
-            move_state = GameSimulator.make_move_state(
-                self.state, i
-            )
+            move_state = GameSimulator.make_move_state(self.state, i)
 
             opponent_states.append((i, move_state))
 
         return moves, opponent_states
 
     def finish_step(self, moves):
-        """Resolve a prepared turn and return its transition."""
-
         GameSimulator.resolve_turn(self.state, moves, self.rng)
 
         self.state["you"] = self.state["board"]["snakes"][self.agent_index]
         self.state["turn"] += 1
 
         game_done = GameSimulator.game_over(self.state)
-        agent_dead = (
-            self.state["board"]["snakes"][self.agent_index]["health"] <= 0
-        )
+        agent_dead = (self.state["board"]["snakes"][self.agent_index]["health"] <= 0)
 
         done = agent_dead or game_done
         reward = self._compute_reward(game_done)
@@ -378,7 +308,7 @@ class Environment:
         mask = self.get_action_mask()
 
         return obs, mask, reward, done, {}
-    
+
     #To simulate a game turn, given the agent's move, and return the observation, mask, and reward for the resulting state:
     def step(self, action_index):
         moves, opponent_states = self.prepare_step(action_index)
@@ -396,7 +326,7 @@ class Environment:
                 moves[snake_index] = move
 
         return self.finish_step(moves) 
-    
+        
     #The following function returns a reward of 1 if the agent is the last surviving snake at the end of a game, -1 if the agent's health is 0, and 0 otherwise. 
     def _compute_reward(self, done):
         agent = self.state["board"]["snakes"][self.agent_index]

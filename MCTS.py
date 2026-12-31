@@ -63,14 +63,12 @@ def select(node, c=1.4):
 
 #To simulate each of the agent's valid actions in the given node's state and create child nodes from the resulting data:
 def prepare_expansion(node):
-
     expansions = []
 
     valid_actions = np.where(node.mask == 1)[0]
     controlled_id = node.state["you"]["id"]
 
     for action in valid_actions:
-
         if node.flip:
             action = int(np.array([2, 1, 0])[action])
         next_state = deepcopy(node.state)
@@ -78,12 +76,10 @@ def prepare_expansion(node):
         opponent_states = []
 
         for i, snake in enumerate(next_state["board"]["snakes"]):
-
             if snake["health"] <= 0:
                 continue
 
             if snake["id"] == controlled_id:
-
                 current_dir = get_current_direction(next_state)
 
                 mapping = {
@@ -96,10 +92,7 @@ def prepare_expansion(node):
                 moves[i] = mapping[current_dir][action]
 
             else:
-
-                move_state = GameSimulator.make_move_state(
-                    next_state, i
-                )
+                move_state = GameSimulator.make_move_state(next_state, i)
 
                 opponent_states.append((i, move_state))
 
@@ -114,22 +107,16 @@ def prepare_expansion(node):
     return expansions
 
 def finish_expansion(record):
-
     node = record["node"]
     action = record["action"]
     next_state = record["next_state"]
     moves = record["moves"]
 
-    GameSimulator.resolve_turn(
-        next_state,
-        moves,
-        node.rng
-    )
+    GameSimulator.resolve_turn(next_state, moves, node.rng)
 
     controlled_id = node.state["you"]["id"]
 
-    controlled_snake = next(
-        (
+    controlled_snake = next((
             snake for snake in next_state["board"]["snakes"]
             if snake["id"] == controlled_id
         ),
@@ -173,27 +160,18 @@ def finish_expansion(record):
 
 #To simulate each of the agent's valid actions in the given node's state and create child nodes from the resulting data:
 def expand(node, opponent_id, inference_client):
-
     expansions = prepare_expansion(node)
 
     all_opponent_states = []
 
     for record in expansions:
         for snake_index, move_state in record["opponent_states"]:
-            all_opponent_states.append(
-                (record, snake_index, move_state)
-            )
+            all_opponent_states.append((record, snake_index, move_state))
 
     if all_opponent_states:
+        game_states = [item[2] for item in all_opponent_states]
 
-        game_states = [
-            item[2] for item in all_opponent_states
-        ]
-
-        opponent_moves = inference_client.select_actions(
-            opponent_id,
-            game_states
-        )
+        opponent_moves = inference_client.select_actions(opponent_id, game_states)
 
         if len(opponent_moves) != len(all_opponent_states):
             raise RuntimeError(
@@ -201,11 +179,7 @@ def expand(node, opponent_id, inference_client):
                 "number of opponent actions."
             )
 
-        for (record, snake_index, _), move in zip(
-            all_opponent_states,
-            opponent_moves
-        ):
-
+        for (record, snake_index, _), move in zip(all_opponent_states, opponent_moves):
             if move is None:
                 record["next_state"]["board"]["snakes"][snake_index]["health"] = 0
             else:
@@ -216,12 +190,10 @@ def expand(node, opponent_id, inference_client):
 
 #To evaluate nodes by returning either the highest Q-value for the agent, 1 if the agent is the last surviving snake, or -1 if the agent's health is zero or will be zero after the next turn:
 def evaluate_batch(nodes, inference_client):
-
     values = [None] * len(nodes)
     pending_indices = []
 
     for i, node in enumerate(nodes):
-
         if node.done:
             if agent_is_dead(node.state):
                 values[i] = -1.0
@@ -237,21 +209,11 @@ def evaluate_batch(nodes, inference_client):
             pending_indices.append(i)
 
     if pending_indices:
+        observations = [nodes[i].observation for i in pending_indices]
 
-        observations = [
-            nodes[i].observation
-            for i in pending_indices
-        ]
+        masks = [nodes[i].mask for i in pending_indices]
 
-        masks = [
-            nodes[i].mask
-            for i in pending_indices
-        ]
-
-        batch_values = inference_client.evaluate_values(
-            observations,
-            masks
-        )
+        batch_values = inference_client.evaluate_values(observations, masks)
 
         if len(batch_values) != len(pending_indices):
             raise RuntimeError(
@@ -266,11 +228,7 @@ def evaluate_batch(nodes, inference_client):
 
 # To evaluate a single node:
 def evaluate(node, inference_client):
-
-    return evaluate_batch(
-        [node],
-        inference_client
-    )[0]
+    return evaluate_batch([node], inference_client)[0]
 
 #To traverse up the tree from the given node, incrementing each node's visit count and adding the given value to each node's total value:
 def backpropagate(node, value):

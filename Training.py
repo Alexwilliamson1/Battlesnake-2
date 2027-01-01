@@ -5,8 +5,6 @@ import time
 import random
 import copy
 
-#The following was tested on a NVIDIA RTX A4500 GPU:
-
 #Hyperparameters:
 gamma = 0.99
 batch_size = 1024
@@ -17,7 +15,10 @@ snapshot_interval = 1_000_000
 beta_start = 0.4
 beta_anneal_steps = 750_000_000
 max_opponents = 8
-num_processes = 42
+envs_per_process = 16
+
+#Adjust the following based on the device used to run the program.  From testing, one can use 1-3 processes to run the program on a device with one CPU and 30 or more processes to run the program on a GPU, such as a NVIDIA RTX A4500.  The number of processes that one can use is primarily limited by the amount of RAM available on one's device. 
+num_processes = 1
 
 device = "cpu"
 
@@ -511,7 +512,7 @@ def worker_process(
     )
 
     env = VectorizedEnv(
-        num_envs=16,
+        num_envs=envs_per_process,
         opponent_manager=opponent_manager,
         inference_client=inference_client,
         worker_id=worker_id
@@ -620,7 +621,6 @@ def process_inference_requests(
             offset += count
 
     if value_requests:
-
         observations = []
         masks = []
 
@@ -669,25 +669,14 @@ def cleanup_opponent_networks(
     import torch
 
     with opponent_lock:
+        keep_ids = {opponent_catalogue["latest_opponent_id"]}
 
-        # Opponents that must always be retained:
-        keep_ids = {
-            opponent_catalogue["latest_opponent_id"]
-        }
+        keep_ids.update(opponent_catalogue["opponent_pool_ids"])
 
-        keep_ids.update(
-            opponent_catalogue["opponent_pool_ids"]
-        )
-
-        # Also retain opponents with active references:
-        for opponent_id, count in list(
-            opponent_refcounts.items()
-        ):
-
+        for opponent_id, count in list(opponent_refcounts.items()):
             if count > 0:
                 keep_ids.add(opponent_id)
 
-        # Identify and delete all other snapshots:
         obsolete_ids = [
             opponent_id
             for opponent_id in opponent_networks
@@ -695,22 +684,16 @@ def cleanup_opponent_networks(
         ]
 
         for opponent_id in obsolete_ids:
-
             del opponent_networks[opponent_id]
 
             if opponent_id in opponent_refcounts:
                 del opponent_refcounts[opponent_id]
 
     if obsolete_ids:
-
         gc.collect()
 
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
-
-        print(
-            f"Deleted {len(obsolete_ids)} unused opponent snapshots."
-        )
 
 if __name__ == "__main__":
 

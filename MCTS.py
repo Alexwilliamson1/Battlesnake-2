@@ -124,9 +124,7 @@ def finish_expansion(record):
     )
 
     if controlled_snake is None:
-        raise RuntimeError(
-            f"There is no snake with id {controlled_id!r}."
-        )
+        raise RuntimeError(f"There is no snake with id {controlled_id!r}.")
 
     next_state["you"] = controlled_snake
 
@@ -157,36 +155,6 @@ def finish_expansion(record):
         done=done,
         flip=node.flip
     )
-
-#To simulate each of the agent's valid actions in the given node's state and create child nodes from the resulting data:
-def expand(node, opponent_id, inference_client):
-    expansions = prepare_expansion(node)
-
-    all_opponent_states = []
-
-    for record in expansions:
-        for snake_index, move_state in record["opponent_states"]:
-            all_opponent_states.append((record, snake_index, move_state))
-
-    if all_opponent_states:
-        game_states = [item[2] for item in all_opponent_states]
-
-        opponent_moves = inference_client.select_actions(opponent_id, game_states)
-
-        if len(opponent_moves) != len(all_opponent_states):
-            raise RuntimeError(
-                "The inference process returned an incorrect "
-                "number of opponent actions."
-            )
-
-        for (record, snake_index, _), move in zip(all_opponent_states, opponent_moves):
-            if move is None:
-                record["next_state"]["board"]["snakes"][snake_index]["health"] = 0
-            else:
-                record["moves"][snake_index] = move
-
-    for record in expansions:
-        finish_expansion(record)
 
 #To evaluate nodes by returning either the highest Q-value for the agent, 1 if the agent is the last surviving snake, or -1 if the agent's health is zero or will be zero after the next turn:
 def evaluate_batch(nodes, inference_client):

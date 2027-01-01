@@ -239,24 +239,39 @@ class Environment:
         self.agent_index = 0
         self.flip = False
 
+    def _release_opponent(self):
+        if self.opponent_id is not None:
+
+            self.opponent_manager.release_opponent_id(self.opponent_id)
+
+            self.opponent_id = None
+
     #To reset the environment by initializing a new game, choosing an opponent policy for the game, and returning the observation and action mask for the first game state:
     def reset(self):
+
+        # Release the previous opponent, if one exists:
+        self._release_opponent()
+
+        # Select a new opponent and increment its reference count:
         self.opponent_id = (
             self.opponent_manager.choose_opponent_id(self.rng)
         )
-        self.state = GameSimulator.init_game(self.num_opponents + 1, 
-                                              width=self.width,
-                                              height=self.height, 
-                                              rng=self.rng)
-        
+
+        self.state = GameSimulator.init_game(
+            self.num_opponents + 1,
+            width=self.width,
+            height=self.height,
+            rng=self.rng
+        )
+
         self.state["you"] = self.state["board"]["snakes"][self.agent_index]
         self.flip = (self.rng.random() < 0.5)
-        
+
         obs = self._get_observation()
         obs = self._apply_flip(obs)
 
         mask = self.get_action_mask()
-        
+
         return obs, mask
 
     def prepare_step(self, action_index):
@@ -308,24 +323,6 @@ class Environment:
         mask = self.get_action_mask()
 
         return obs, mask, reward, done, {}
-
-    #To simulate a game turn, given the agent's move, and return the observation, mask, and reward for the resulting state:
-    def step(self, action_index):
-        moves, opponent_states = self.prepare_step(action_index)
-
-        for snake_index, move_state in opponent_states:
-            move = Policy.select_action(
-                game_state=move_state,
-                network=self.opponent_net,
-                device=self.device
-            )
-
-            if move is None:
-                self.state["board"]["snakes"][snake_index]["health"] = 0
-            else:
-                moves[snake_index] = move
-
-        return self.finish_step(moves) 
         
     #The following function returns a reward of 1 if the agent is the last surviving snake at the end of a game, -1 if the agent's health is 0, and 0 otherwise. 
     def _compute_reward(self, done):
